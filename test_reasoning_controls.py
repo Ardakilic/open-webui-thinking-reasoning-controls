@@ -11,6 +11,7 @@ from owui_reasoning_controls import (
     _effort_commandcode,
     _effort_flat,
     _effort_bedrock,
+    _effort_grok,
     _effort_groq,
     _effort_kimi,
     _effort_minimax,
@@ -22,6 +23,7 @@ from owui_reasoning_controls import (
     _connection_url,
     _provider_for,
     _thinking_bedrock,
+    _thinking_grok,
     _thinking_groq,
     _thinking_kimi,
     _thinking_minimax,
@@ -153,6 +155,14 @@ class ShapeTest(unittest.TestCase):
         _thinking_bedrock(body, True)
         self.assertEqual(body["reasoning_effort"], "medium")
 
+        body = {"model": "bedrock/us.openai.gpt-5"}
+        _thinking_bedrock(body, True)
+        self.assertEqual(body["reasoning_effort"], "medium")
+
+        body = {"model": "bedrock/us.openai.gpt-5", "reasoning_effort": "off"}
+        _thinking_bedrock(body, True)
+        self.assertEqual(body["reasoning_effort"], "medium")
+
         body = {"model": "bedrock/us.openai.gpt-5", "reasoning_effort": "high"}
         _thinking_bedrock(body, True)
         self.assertEqual(body["reasoning_effort"], "high")
@@ -204,6 +214,17 @@ class ShapeTest(unittest.TestCase):
         _effort_muse(body, "max")
         self.assertEqual(body["reasoning_effort"], "max")
 
+    def test_grok_none_only_on_43(self):
+        body = {"model": "grok/grok-4.7"}
+        _effort_grok(body, "none")
+        self.assertNotIn("reasoning_effort", body)
+        _thinking_grok(body, False)
+        self.assertNotIn("reasoning_effort", body)
+
+        body = {"model": "grok/grok-4.3"}
+        _effort_grok(body, "none")
+        self.assertEqual(body["reasoning_effort"], "none")
+
     def test_kimi_effort_only_on_k3(self):
         body = {"model": "kimi/kimi-k2.6"}
         _effort_kimi(body, "high")
@@ -232,6 +253,23 @@ class ShapeTest(unittest.TestCase):
         body = {"model": "zai-org/glm-5.2-maas"}
         _thinking_vertex(body, False)
         self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+
+    def test_vertex_gemini_pro_floors(self):
+        body = {"model": "google/gemini-2.5-pro"}
+        _thinking_vertex(body, False)
+        self.assertEqual(body["extra_body"]["google"]["thinking_config"], {"thinking_budget": -1})
+
+        body = {"model": "google/gemini-2.5-flash"}
+        _thinking_vertex(body, False)
+        self.assertEqual(body["extra_body"]["google"]["thinking_config"], {"thinking_budget": 0})
+
+        body = {"model": "google/gemini-3-pro"}
+        _thinking_vertex(body, False)
+        self.assertEqual(body["extra_body"]["google"]["thinking_config"], {"thinking_level": "low"})
+
+        body = {"model": "google/gemini-3-flash"}
+        _thinking_vertex(body, False)
+        self.assertEqual(body["extra_body"]["google"]["thinking_config"], {"thinking_level": "minimal"})
 
     def test_perplexity_sonar_is_narrowed(self):
         body = {"model": "sonar-reasoning-pro"}
@@ -362,6 +400,21 @@ class InletTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await _connection_url({"base_url": "https://x.ai/v1"}, None), "https://x.ai/v1")
         self.assertIsNone(await _connection_url({"base_url": 123}, None))
         self.assertIsNone(await _connection_url(None, None))
+
+    async def test_preset_family_is_used_for_shaping(self):
+        body = {"model": "my-preset"}
+        valves = self.make(toggle_thinking="off")
+        out = await Filter().inlet(
+            body,
+            __user__={"valves": valves},
+            __model__={
+                "id": "my-preset",
+                "owned_by": "openai",
+                "info": {"base_model_id": "bedrock/us.zai.glm-5.4"},
+            },
+        )
+        self.assertEqual(out["model"], "my-preset")
+        self.assertEqual(out["reasoning_effort"], "low")
 
     async def test_inlet_works_for_every_provider(self):
         for name in PROVIDERS:

@@ -241,9 +241,12 @@ def _thinking_vertex(body: dict, enabled: bool) -> None:
     if model.startswith("gemini"):
         # Gemini 3+ cannot disable; MINIMAL is the floor. 2.5 uses a budget.
         if "gemini-2.5" in model:
-            thinking = {"thinking_budget": -1 if enabled else 0}
+            # 2.5 Pro cannot disable thinking; -1 is dynamic.
+            thinking = {"thinking_budget": -1 if enabled or "pro" in model else 0}
         else:
-            thinking = {"thinking_level": "high" if enabled else "minimal"}
+            # Gemini 3+ cannot disable, and Pro does not support MINIMAL.
+            level = "high" if enabled else ("low" if "pro" in model else "minimal")
+            thinking = {"thinking_level": level}
         extra = dict(body.get("extra_body") or {})
         google = dict(extra.get("google") or {})
         google["thinking_config"] = thinking
@@ -279,6 +282,18 @@ def _thinking_groq(body: dict, enabled: bool) -> None:
     elif model.startswith("gpt-oss"):
         # No off switch: this only hides the trace, reasoning still runs.
         body["include_reasoning"] = enabled
+
+
+def _effort_grok(body: dict, value: str) -> None:
+    if value == "none" and not _upstream_name(body).startswith("grok-4.3"):
+        return  # only grok-4.3 accepts "none"
+    body["reasoning_effort"] = value
+
+
+def _thinking_grok(body: dict, enabled: bool) -> None:
+    if not enabled and not _upstream_name(body).startswith("grok-4.3"):
+        return  # off maps to "none" on grok-4.3 only
+    _thinking_flat(body, enabled)
 
 
 def _effort_commandcode(body: dict, value: str) -> None:
@@ -506,9 +521,9 @@ PROVIDERS = {
     "grok": {
         "hosts": ("api.x.ai", "api.grok.com", "x.ai", "grok.com"),
         "aliases": ("grok", "xai", "x-ai"),
-        "effort": _effort_flat,
+        "effort": _effort_grok,
         # Only grok-4.3 accepts "none"; newer Groks force reasoning and 400.
-        "thinking": _thinking_flat,
+        "thinking": _thinking_grok,
     },
     "openai": {
         "hosts": ("api.openai.com",),
@@ -669,13 +684,28 @@ class Filter:
             return body
 
         cfg = PROVIDERS.get(provider, PROVIDERS["generic"])
-        # "Thinking on" beats an effort of none, otherwise the effort would
-        # immediately switch off what the toggle just asked for.
-        if effort != "default" and not (thinking == "on" and effort == "none"):
-            cfg["effort"](body, effort)
-        if thinking != "default":
-            # Applied last: thinking wins where both touch the same key.
-            cfg["thinking"](body, thinking == "on")
+
+        # A preset's own id says nothing about the model family; shape with the
+        # resolved base id, then restore the outgoing id.
+        family_model = _base_model_id(model)
+        outgoing_model = body.get("model")
+        swapped = bool(family_model) and family_model != outgoing_model
+        if swapped:
+            body["model"] = family_model
+        try:
+            # "Thinking on" beats an effort of none, otherwise the effort would
+            # immediately switch off what the toggle just asked for.
+            if effort != "default" and not (thinking == "on" and effort == "none"):
+                cfg["effort"](body, effort)
+            if thinking != "default":
+                # Applied last: thinking wins where both touch the same key.
+                cfg["thinking"](body, thinking == "on")
+        finally:
+            if swapped:
+                if outgoing_model is None:
+                    body.pop("model", None)
+                else:
+                    body["model"] = outgoing_model
 
         if self.valves.debug:
             log.info(
