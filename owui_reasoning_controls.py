@@ -210,12 +210,18 @@ def _effort_bedrock(body: dict, value: str) -> None:
     body["reasoning_effort"] = _clamp_effort(value, family[0])
 
 
+def _enable_reasoning(body: dict, default: str) -> None:
+    """Turn thinking on, replacing a leftover off value but keeping a real level."""
+    if body.get("reasoning_effort") in (None, "none", "off"):
+        body["reasoning_effort"] = default
+
+
 def _thinking_bedrock(body: dict, enabled: bool) -> None:
     family = _bedrock_family(_upstream_name(body))
     if not family:
         return
     if enabled:
-        body.setdefault("reasoning_effort", family[1])
+        _enable_reasoning(body, family[1])
     else:
         body["reasoning_effort"] = family[2]
 
@@ -308,7 +314,7 @@ def _thinking_ollama(body: dict, enabled: bool) -> None:
     if enabled:
         # Keep an explicitly chosen effort; otherwise "high" is the level
         # every named-level cloud model advertises.
-        body.setdefault("reasoning_effort", "high")
+        _enable_reasoning(body, "high")
     else:
         body["reasoning_effort"] = "none"
 

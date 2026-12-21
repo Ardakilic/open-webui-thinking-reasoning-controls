@@ -50,6 +50,9 @@ class ProviderDetectionTest(unittest.TestCase):
             "https://api.commandcode.ai/provider/v1": "commandcode",
             "https://ollama.com/v1": "ollama-cloud",
             "https://api.meta.ai/v1": "muse",
+            "https://api.openai.com/v1": "openai",
+            "https://api.anthropic.com/v1": "anthropic",
+            "https://generativelanguage.googleapis.com/v1beta": "gemini",
             "https://api.groq.com/openai/v1": "groq",
             "https://api.moonshot.ai/v1": "kimi",
             "https://api.hunyuan.cloud.tencent.com/v1": "tencent",
@@ -144,6 +147,23 @@ class ShapeTest(unittest.TestCase):
         _effort_bedrock(body, "high")
         _thinking_bedrock(body, False)
         self.assertEqual(body, {"model": "bedrock/anthropic.claude-sonnet-5"})
+
+    def test_thinking_on_replaces_none_but_keeps_level(self):
+        body = {"model": "bedrock/us.openai.gpt-5", "reasoning_effort": "none"}
+        _thinking_bedrock(body, True)
+        self.assertEqual(body["reasoning_effort"], "medium")
+
+        body = {"model": "bedrock/us.openai.gpt-5", "reasoning_effort": "high"}
+        _thinking_bedrock(body, True)
+        self.assertEqual(body["reasoning_effort"], "high")
+
+        body = {"model": "gpt-oss:120b", "reasoning_effort": "none"}
+        _thinking_ollama(body, True)
+        self.assertEqual(body["reasoning_effort"], "high")
+
+        body = {"model": "gpt-oss:120b", "reasoning_effort": "medium"}
+        _thinking_ollama(body, True)
+        self.assertEqual(body["reasoning_effort"], "medium")
 
     def test_bedrock_thinking_uses_family_floor(self):
         body = {"model": "bedrock/us.zai.glm-5.4"}
